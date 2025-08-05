@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>Custom Text Animation</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+    <style>
+        body { margin: 0; overflow: hidden; background: #050505; }
+        #info { position: absolute; top: 10px; left: 10px; color: white; font-family: Arial; }
+        #container { width: 100%; height: 100vh; }
+        #controls { position: absolute; top: 50px; left: 10px; color: white; font-family: Arial; }
+        #controls label { display: block; margin: 5px 0; }
+        #textInput { width: 200px; padding: 5px; margin-bottom: 10px; }
+        #fontSelect { width: 200px; padding: 5px; }
+        #fontSelect option.bold { font-weight: bold; }
+        #fontSelect option.italic { font-style: italic; }
+        #fontSelect option.bold-italic { font-weight: bold; font-style: italic; }
+        #pauseButton, #saveImageButton { padding: 5px 10px; margin-top: 10px; margin-right: 10px; }
+    </style>
+</head>
+<body>
+    <div id="info">Custom Text Animation (Right-click canvas or use button to save image when paused)</div>
+    <div id="controls">
+        <input id="textInput" type="text" value="Tbenitz" placeholder="Enter text">
+        <label>Font:
+            <select id="fontSelect">
+                <option value="helvetiker_bold" class="bold">Helvetiker Bold</option>
+                <option value="helvetiker_regular">Helvetiker Regular</option>
+                <option value="optimer_bold" class="bold">Optimer Bold</option>
+                <option value="optimer_regular">Optimer Regular</option>
+                <option value="gentilis_bold" class="bold">Gentilis Bold</option>
+                <option value="gentilis_regular">Gentilis Regular</option>
+                <option value="droid/droid_sans_bold" class="bold">Droid Sans Bold</option>
+                <option value="droid/droid_sans_regular">Droid Sans Regular</option>
+                <option value="droid/droid_sans_mono_regular">Droid Sans Mono Regular</option>
+                <option value="droid/droid_serif_bold" class="bold">Droid Serif Bold</option>
+                <option value="droid/droid_serif_regular">Droid Serif Regular</option>
+                <option value="noto_sans_regular">Noto Sans Regular</option>
+                <option value="noto_sans_bold" class="bold">Noto Sans Bold</option>
+                <option value="noto_sans_italic" class="italic">Noto Sans Italic</option>
+                <option value="noto_sans_bold_italic" class="bold-italic">Noto Sans Bold Italic</option>
+                <option value="noto_serif_regular">Noto Serif Regular</option>
+                <option value="noto_serif_bold" class="bold">Noto Serif Bold</option>
+                <option value="noto_serif_italic" class="italic">Noto Serif Italic</option>
+                <option value="noto_serif_bold_italic" class="bold-italic">Noto Serif Bold Italic</option>
+                <option value="roboto_regular">Roboto Regular</option>
+                <option value="roboto_bold" class="bold">Roboto Bold</option>
+                <option value="roboto_italic" class="italic">Roboto Italic</option>
+                <option value="roboto_bold_italic" class="bold-italic">Roboto Bold Italic</option>
+            </select>
+        </label>
+        <label>Font Size: <input id="fontSize" type="range" min="20" max="100" step="5" value="50"></label>
+        <label>Bevel Size: <input id="bevelSize" type="range" min="0.5" max="5.0" step="0.5" value="1.5"></label>
+        <label>Color: <input id="colorPicker" type="color" value="#ffffff"></label>
+        <label>Animation Speed: <input id="animSpeed" type="range" min="0.1" max="2.0" step="0.1" value="1.0"></label>
+        <label>Rotation Speed: <input id="rotSpeed" type="range" min="0.1" max="2.0" step="0.1" value="0.25"></label>
+        <label>Amplitude: <input id="amplitude" type="range" min="1.0" max="10.0" step="0.5" value="5.0"></label>
+        <label>Animation Progress (Paused): <input id="animProgress" type="range" min="0" max="10" step="0.1" value="0" disabled></label>
+        <button id="pauseButton">Pause</button>
+        <button id="saveImageButton">Save Image</button>
+    </div>
+    <div id="container"></div>
+
+    <script type="x-shader/x-vertex" id="vertexshader">
+        uniform float amplitude;
+        attribute vec3 displacement;
+        attribute vec3 customColor;
+        varying vec3 vColor;
+        void main() {
+            vec3 newPosition = position + amplitude * displacement;
+            vColor = customColor;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(newPosition, 1.0);
+        }
+    </script>
+    <script type="x-shader/x-fragment" id="fragmentshader">
+        uniform vec3 color;
+        uniform float opacity;
+        varying vec3 vColor;
+        void main() {
+            gl_FragColor = vec4(vColor * color, opacity);
+        }
+    </script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/FontLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/geometries/TextGeometry.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/stats.js@0.17.0/build/stats.min.js"></script>
+    <script>
+        let renderer, scene, camera, stats, line, uniforms, controls;
+        let currentText = 'Tbenitz';
+        let animSpeed = 1.0;
+        let rotSpeed = 0.25;
+        let amplitude = 5.0;
+        let fontSize = 50;
+        let bevelSize = 1.5;
+        let animProgress = 0;
+        let currentFont = 'helvetiker_bold';
+        let isPaused = false;
+        let fontCache = {};
+
+        const loader = new THREE.FontLoader();
+        function loadFont(fontName, callback) {
+            if (fontCache[fontName]) {
+                console.log(`Using cached font: ${fontName}`);
+                callback(fontCache[fontName]);
+            } else {
+                const fontPath = `https://threejs.org/examples/fonts/${fontName}.typeface.json`;
+                console.log(`Loading font: ${fontPath}`);
+                loader.load(fontPath, (font) => {
+                    fontCache[fontName] = font;
+                    console.log(`Font loaded successfully: ${fontName}`);
+                    callback(font);
+                }, undefined, (error) => {
+                    console.error(`Font loading error for ${fontName}:`, error);
+                    // Fallback to default font if loading fails
+                    if (fontName !== 'helvetiker_bold') {
+                        console.warn(`Falling back to helvetiker_bold due to error in ${fontName}`);
+                        loadFont('helvetiker_bold', callback);
+                    }
+                });
+            }
+        }
+
+        loadFont(currentFont, (font) => {
+            init(font);
+        });
+
+        function init(font) {
+            camera = new THREE.PerspectiveCamera(30, window.innerWidth / window.innerHeight, 1, 10000);
+            camera.position.z = 400;
+
+            scene = new THREE.Scene();
+            scene.background = null; // Transparent background for image save
+
+            uniforms = {
+                amplitude: { value: amplitude },
+                opacity: { value: 0.3 },
+                color: { value: new THREE.Color(0xffffff) }
+            };
+
+            const shaderMaterial = new THREE.ShaderMaterial({
+                uniforms: uniforms,
+                vertexShader: document.getElementById('vertexshader').textContent,
+                fragmentShader: document.getElementById('fragmentshader').textContent,
+                blending: THREE.AdditiveBlending,
+                depthTest: false,
+                transparent: true
+            });
+
+            updateTextGeometry(font, currentText);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.getElementById('container').appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableRotate = false; // Disabled by default, enabled when paused
+            controls.enableZoom = false;
+            controls.enablePan = false;
+            controls.mouseButtons = {
+                LEFT: THREE.MOUSE.ROTATE, // Left-click to rotate when enabled
+                MIDDLE: null,
+                RIGHT: null // Disable right-click for OrbitControls
+            };
+
+            stats = new Stats();
+            document.getElementById('container').appendChild(stats.dom);
+
+            window.addEventListener('resize', onWindowResize);
+            document.getElementById('textInput').addEventListener('input', (e) => {
+                currentText = e.target.value || 'three.js';
+                loadFont(currentFont, (font) => {
+                    updateTextGeometry(font, currentText);
+                    if (isPaused) render(); // Update display when paused
+                });
+            });
+            document.getElementById('fontSelect').addEventListener('change', (e) => {
+                currentFont = e.target.value;
+                loadFont(currentFont, (font) => {
+                    updateTextGeometry(font, currentText);
+                    if (isPaused) render(); // Update display when paused
+                });
+            });
+            document.getElementById('fontSize').addEventListener('input', (e) => {
+                fontSize = parseFloat(e.target.value);
+                loadFont(currentFont, (font) => {
+                    updateTextGeometry(font, currentText);
+                    if (isPaused) render(); // Update display when paused
+                });
+            });
+            document.getElementById('bevelSize').addEventListener('input', (e) => {
+                bevelSize = parseFloat(e.target.value);
+                loadFont(currentFont, (font) => {
+                    updateTextGeometry(font, currentText);
+                    if (isPaused) render(); // Update display when paused
+                });
+            });
+            document.getElementById('colorPicker').addEventListener('input', (e) => {
+                uniforms.color.value.set(e.target.value);
+                if (isPaused) render(); // Update display when paused
+            });
+            document.getElementById('animSpeed').addEventListener('input', (e) => {
+                animSpeed = parseFloat(e.target.value);
+            });
+            document.getElementById('rotSpeed').addEventListener('input', (e) => {
+                rotSpeed = parseFloat(e.target.value);
+            });
+            document.getElementById('amplitude').addEventListener('input', (e) => {
+                amplitude = parseFloat(e.target.value);
+                uniforms.amplitude.value = amplitude;
+                if (isPaused) render(); // Update display when paused
+            });
+            document.getElementById('animProgress').addEventListener('input', (e) => {
+                animProgress = parseFloat(e.target.value);
+                if (isPaused) render(); // Update render when progress changes
+            });
+            document.getElementById('pauseButton').addEventListener('click', togglePause);
+            document.getElementById('saveImageButton').addEventListener('click', saveImage);
+
+            renderer.setAnimationLoop(animate);
+        }
+
+        function updateTextGeometry(font, text) {
+            if (line) scene.remove(line);
+            const geometry = new THREE.TextGeometry(text, {
+                font: font,
+                size: fontSize,
+                height: 15,
+                curveSegments: 10,
+                bevelThickness: 5,
+                bevelSize: bevelSize,
+                bevelEnabled: true,
+                bevelSegments: 10
+            });
+            geometry.center();
+
+            const count = geometry.attributes.position.count;
+            const displacement = new THREE.Float32BufferAttribute(count * 3, 3);
+            geometry.setAttribute('displacement', displacement);
+            const customColor = new THREE.Float32BufferAttribute(count * 3, 3);
+            geometry.setAttribute('customColor', customColor);
+
+            const color = new THREE.Color(0xffffff);
+            for (let i = 0, l = customColor.count; i < l; i++) {
+                color.setHSL(i / l, 0.5, 0.5);
+                color.toArray(customColor.array, i * customColor.itemSize);
+            }
+
+            line = new THREE.Line(geometry, new THREE.ShaderMaterial({
+                uniforms: uniforms,
+                vertexShader: document.getElementById('vertexshader').textContent,
+                fragmentShader: document.getElementById('fragmentshader').textContent,
+                blending: THREE.AdditiveBlending,
+                depthTest: false,
+                transparent: true
+            }));
+            line.rotation.x = 0.2;
+            scene.add(line);
+            console.log(`Text geometry updated with font: ${currentFont}, text: ${text}`);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function togglePause() {
+            isPaused = !isPaused;
+            document.getElementById('pauseButton').textContent = isPaused ? 'Resume' : 'Pause';
+            document.getElementById('animProgress').disabled = !isPaused;
+            controls.enableRotate = isPaused;
+            console.log(isPaused ? 'Animation paused. Drag to rotate view, adjust progress, or right-click to save image.' : 'Animation resumed.');
+            if (isPaused) render(); // Render current state when pausing
+        }
+
+        function saveImage() {
+            if (!isPaused) {
+                console.warn('Please pause the animation before saving an image.');
+                return;
+            }
+            try {
+                renderer.render(scene, camera); // Ensure latest frame is rendered
+                const dataURL = renderer.domElement.toDataURL('image/png');
+                const a = document.createElement('a');
+                a.href = dataURL;
+                a.download = 'text_animation.png';
+                a.click();
+                console.log('Image saved successfully.');
+            } catch (error) {
+                console.error('Error saving image:', error);
+            }
+        }
+
+        function animate() {
+            if (!isPaused) render();
+            stats.update();
+            controls.update();
+        }
+
+        function render() {
+            const time = isPaused ? animProgress : Date.now() * 0.001 * animSpeed;
+            line.rotation.y = rotSpeed * time;
+            uniforms.amplitude.value = amplitude * Math.sin(0.5 * time);
+            uniforms.color.value.offsetHSL(0.0005 * animSpeed, 0, 0);
+
+            const attributes = line.geometry.attributes;
+            const array = attributes.displacement.array;
+            for (let i = 0, l = array.length; i < l; i += 3) {
+                array[i] += 0.3 * (0.5 - Math.random());
+                array[i + 1] += 0.3 * (0.5 - Math.random());
+                array[i + 2] += 0.3 * (0.5 - Math.random());
+            }
+            attributes.displacement.needsUpdate = true;
+
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
